@@ -87,9 +87,10 @@ def build_keyword_query(question: str) -> str:
 
 
 def create_document_with_chunks(
-    filename: str,
-    file_hash: str,
-    chunks: list[dict],
+    filename,
+    file_hash,
+    chunks,
+    owner_id,
 ) -> tuple[dict, bool]:
     """Create a completed document and all of its chunks atomically.
 
@@ -106,17 +107,20 @@ def create_document_with_chunks(
                 INSERT INTO documents (
                     filename,
                     file_hash,
+                    owner_id,
                     ingestion_status
                 )
-                VALUES (%s, %s, 'processing')
+                VALUES (%s, %s, %s, 'processing')
                 ON CONFLICT (file_hash) DO NOTHING
                 RETURNING id, filename;
                 """,
                 (
                     filename,
                     file_hash,
+                    owner_id,
                 ),
             )
+
 
             inserted_document = cursor.fetchone()
 
@@ -127,9 +131,10 @@ def create_document_with_chunks(
                     FROM documents
                     WHERE
                         file_hash = %s
+                        AND owner_id = %s
                         AND ingestion_status = 'completed';
                     """,
-                    (file_hash,),
+                    (file_hash, owner_id),
                 )
 
                 existing_document = cursor.fetchone()
@@ -201,9 +206,11 @@ def create_document_with_chunks(
         connection.close()
 
 
+
 def search_similar_chunks(
     query_embedding: list[float],
     document_id: str,
+    owner_id,
     limit: int = 3,
 ):
     with get_connection() as connection:
@@ -211,20 +218,24 @@ def search_similar_chunks(
             cursor.execute(
                 """
                 SELECT
-                    id,
-                    document_id,
-                    chunk_index,
-                    page_number,
-                    content,
-                    1 - (embedding <=> %s::vector) AS similarity
-                FROM document_chunks
-                WHERE document_id = %s
-                ORDER BY embedding <=> %s::vector
+                    dc.id,
+                    dc.document_id,
+                    dc.chunk_index,
+                    dc.page_number,
+                    dc.content,
+                    1 - (dc.embedding <=> %s::vector) AS similarity
+                FROM document_chunks AS dc
+                JOIN documents
+                    ON documents.id = dc.document_id
+                WHERE dc.document_id = %s
+                  AND documents.owner_id = %s
+                ORDER BY dc.embedding <=> %s::vector
                 LIMIT %s;
                 """,
                 (
                     query_embedding,
                     document_id,
+                    owner_id,
                     query_embedding,
                     limit,
                 ),
@@ -245,19 +256,21 @@ def search_similar_chunks(
     ]
 
 
-def get_document_by_hash(file_hash: str):
+
+
+def get_document_by_hash(file_hash: str, owner_id):
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT id, filename
                 FROM documents
-                WHERE
-                    file_hash = %s
-                    AND ingestion_status = 'completed'
+                WHERE file_hash = %s
+                  AND owner_id = %s
+                  AND ingestion_status = 'completed'
                 LIMIT 1;
                 """,
-                (file_hash,),
+                (file_hash, owner_id),
             )
 
             row = cursor.fetchone()
@@ -271,7 +284,7 @@ def get_document_by_hash(file_hash: str):
     }
 
 
-def get_document(document_id):
+def get_document(document_id, owner_id):
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -279,9 +292,10 @@ def get_document(document_id):
                 SELECT id, filename, ingestion_status
                 FROM documents
                 WHERE id = %s
+                  AND owner_id = %s
                 LIMIT 1;
                 """,
-                (document_id,),
+                (document_id, owner_id),
             )
 
             row = cursor.fetchone()
@@ -296,9 +310,11 @@ def get_document(document_id):
     }
 
 
+
 def search_chunks_by_keyword(
     query: str,
     document_id: str,
+    owner_id,
     limit: int = 5,
 ):
     keyword_query = build_keyword_query(query)
@@ -308,26 +324,29 @@ def search_chunks_by_keyword(
             cursor.execute(
                 """
                 SELECT
-                    id,
-                    document_id,
-                    chunk_index,
-                    page_number,
-                    content,
+                    dc.id,
+                    dc.document_id,
+                    dc.chunk_index,
+                    dc.page_number,
+                    dc.content,
                     ts_rank_cd(
-                        to_tsvector('english', content),
+                        to_tsvector('english', dc.content),
                         websearch_to_tsquery('english', %s)
                     ) AS rank
-                FROM document_chunks
-                WHERE
-                    document_id = %s
-                    AND to_tsvector('english', content)
-                        @@ websearch_to_tsquery('english', %s)
+                FROM document_chunks AS dc
+                JOIN documents
+                    ON documents.id = dc.document_id
+                WHERE dc.document_id = %s
+                  AND documents.owner_id = %s
+                  AND to_tsvector('english', dc.content)
+                      @@ websearch_to_tsquery('english', %s)
                 ORDER BY rank DESC
                 LIMIT %s;
                 """,
                 (
                     keyword_query,
                     document_id,
+                    owner_id,
                     keyword_query,
                     limit,
                 ),
@@ -351,6 +370,7 @@ def reindex_document_chunks(
     document_id: str,
     file_hash: str,
     chunks: list[dict],
+    owner_id,
 ) -> int:
     """Atomically replace chunks for an existing completed document."""
 
@@ -367,9 +387,10 @@ def reindex_document_chunks(
                 SELECT id, file_hash, ingestion_status
                 FROM documents
                 WHERE id = %s
+                AND owner_id = %s
                 FOR UPDATE;
                 """,
-                (document_id,),
+                (document_id, owner_id),
             )
 
             document = cursor.fetchone()

@@ -33,6 +33,10 @@ from app.services.rag_service import generate_answer
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.query_rewrite_service import rewrite_query
 
+from fastapi import Depends
+
+from app.dependencies.auth_dependency import require_authenticated_user
+
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -212,8 +216,11 @@ async def read_pdf_pages(file: UploadFile):
     return file_bytes, pages
 
 
-def require_completed_document(document_id: UUID):
-    document = get_document(document_id)
+def require_completed_document(
+    document_id: UUID,
+    owner_id: UUID,
+):
+    document = get_document(document_id, owner_id)
 
     if not document:
         raise HTTPException(
@@ -256,6 +263,14 @@ def database_health():
         "result": result,
     }
 
+@app.get("/auth/me")
+def authenticated_user(
+    user_id: UUID = Depends(require_authenticated_user),
+):
+    return {
+        "authenticated": True,
+        "user_id": str(user_id),
+    }
 
 @app.post("/documents/upload")
 async def upload_document(
@@ -290,6 +305,7 @@ async def preview_chunks(
 @app.post("/documents/ingest")
 async def ingest_document(
     file: UploadFile = File(...),
+    user_id: UUID = Depends(require_authenticated_user),
 ):
     file_bytes, pages = await read_pdf_pages(file)
 
@@ -309,7 +325,10 @@ async def ingest_document(
     # Generate SHA-256 hash for duplicate detection
     file_hash = hashlib.sha256(file_bytes).hexdigest()
 
-    existing_document = get_document_by_hash(file_hash)
+    existing_document = get_document_by_hash(
+        file_hash=file_hash,
+        owner_id=user_id,
+    )
 
     if existing_document:
         return {
@@ -327,6 +346,7 @@ async def ingest_document(
         filename=file.filename,
         file_hash=file_hash,
         chunks=chunks,
+        owner_id=user_id,
     )
 
     if not created:
@@ -395,19 +415,22 @@ async def test_semantic_search(
     }
 
 
+
 @app.post("/search")
 async def search_documents(
     document_id: UUID,
     question: str = Query(...),
+    user_id: UUID = Depends(require_authenticated_user),
 ):
     validate_question(question)
-    require_completed_document(document_id)
+    require_completed_document(document_id, user_id)
 
     query_embedding = create_embedding(question)
 
     results = search_similar_chunks(
         query_embedding=query_embedding,
         document_id=str(document_id),
+        owner_id=user_id,
         limit=3,
     )
 
@@ -419,8 +442,11 @@ async def search_documents(
 
 
 @app.post("/ask")
-def ask_document(request: AskRequest):
-    require_completed_document(request.document_id)
+def ask_document(
+    request: AskRequest,
+    user_id: UUID = Depends(require_authenticated_user),
+):
+    require_completed_document(request.document_id, user_id)
 
     conversation_history = [
         {
@@ -442,6 +468,7 @@ def ask_document(request: AskRequest):
     retrieved_chunks = search_similar_chunks(
         query_embedding=question_embedding,
         document_id=str(request.document_id),
+        owner_id=user_id,
         limit=3,
     )
 
