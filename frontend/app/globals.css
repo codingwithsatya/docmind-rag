@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 * {
   box-sizing: border-box;
 }
@@ -1194,7 +1196,9 @@ body {
     overflow-y: auto;
     visibility: hidden;
     transform: translateX(-100%);
-    transition: transform 0.2s ease, visibility 0.2s;
+    transition:
+      transform 0.2s ease,
+      visibility 0.2s;
   }
 
   .app-sidebar--open {
@@ -1281,4 +1285,42 @@ body {
     height: auto;
     min-height: 100%;
   }
+}
+
+/* Authentication session controls */
+
+.docmind-session-bar {
+  position: fixed;
+  top: 82px;
+  right: 24px;
+  z-index: 20;
+
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.docmind-session-label {
+  color: #777c8f;
+  font-size: 11px;
+}
+
+.docmind-signout-button {
+  padding: 9px 15px;
+  border: 1px solid #ded9ff;
+  border-radius: 10px;
+  background: #f0edff;
+  color: #6253df;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.docmind-signout-button:hover {
+  background: #e5e0ff;
+}
+
+.docmind-signout-button:focus-visible {
+  outline: 2px solid #6253df;
+  outline-offset: 3px;
 }

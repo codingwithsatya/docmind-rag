@@ -5,6 +5,15 @@ export type IngestResponse = {
   status: "ingested" | "already_exists";
 };
 
+export type DocumentSummary = {
+  document_id: string;
+  filename: string;
+};
+
+export type DocumentListResponse = {
+  documents: DocumentSummary[];
+};
+
 export type Source = {
   document_id: string;
   page_number: number;

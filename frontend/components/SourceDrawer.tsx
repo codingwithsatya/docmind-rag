@@ -1,7 +1,7 @@
 "use client";
 
 import type { Source } from "@/lib/types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type SourceDrawerProps = {
   source: Source | null;
@@ -14,6 +14,9 @@ export default function SourceDrawer({
   debugMode,
   onClose,
 }: SourceDrawerProps) {
+
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
   const [viewMode, setViewMode] = useState<"readable" | "original">(
     "readable"
   );
@@ -25,9 +28,48 @@ export default function SourceDrawer({
   useEffect(() => {
     if (!source) return;
 
+    const previouslyFocused = window.document.activeElement;
+
+    closeButtonRef.current?.focus();
+
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        event.preventDefault();
         onClose();
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+
+      const drawer = closeButtonRef.current?.closest(
+        ".source-drawer"
+      );
+
+      if (!drawer) return;
+
+      const focusable = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      );
+
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = window.document.activeElement;
+
+      if (event.shiftKey) {
+        if (active === first || !drawer.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !drawer.contains(active)) {
+        event.preventDefault();
+        first.focus();
       }
     }
 
@@ -35,6 +77,10 @@ export default function SourceDrawer({
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+
+      if (previouslyFocused instanceof HTMLElement) {
+        previouslyFocused.focus();
+      }
     };
   }, [source, onClose]);
 
@@ -65,6 +111,7 @@ export default function SourceDrawer({
           </div>
 
           <button
+            ref={closeButtonRef}
             type="button"
             className="source-drawer-close"
             onClick={onClose}

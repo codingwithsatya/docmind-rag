@@ -5,6 +5,7 @@ from uuid import UUID
 import psycopg
 from fastapi.testclient import TestClient
 from openai import OpenAIError
+import pytest
 
 
 os.environ.setdefault("OPENAI_API_KEY", "test-key")
@@ -14,6 +15,22 @@ from app import main  # noqa: E402
 
 DOCUMENT_ID = "11111111-1111-1111-1111-111111111111"
 client = TestClient(main.app, raise_server_exceptions=False)
+
+
+TEST_USER_ID = UUID("22222222-2222-2222-2222-222222222222")
+
+@pytest.fixture(autouse=True)
+def authenticated_test_user():
+    main.app.dependency_overrides[
+        main.require_authenticated_user
+    ] = lambda: TEST_USER_ID
+
+    yield
+
+    main.app.dependency_overrides.pop(
+        main.require_authenticated_user,
+        None,
+    )
 
 
 def completed_document():
@@ -56,7 +73,11 @@ def test_invalid_document_uuid_is_rejected_without_database_call(monkeypatch):
 
 
 def test_missing_document_returns_404_before_openai(monkeypatch):
-    monkeypatch.setattr(main, "get_document", lambda document_id: None)
+    monkeypatch.setattr(
+        main,
+        "get_document",
+        lambda document_id, owner_id: None,
+    )
     monkeypatch.setattr(
         main,
         "create_embedding",
@@ -76,7 +97,7 @@ def test_incomplete_document_returns_409_before_openai(monkeypatch):
     monkeypatch.setattr(
         main,
         "get_document",
-        lambda document_id: {
+        lambda document_id, owner_id: {
             **completed_document(),
             "ingestion_status": "processing",
         },
@@ -180,7 +201,7 @@ def test_database_error_is_logged_without_exposing_details(
     monkeypatch.setattr(
         main,
         "get_document",
-        lambda document_id: (_ for _ in ()).throw(
+        lambda document_id, owner_id: (_ for _ in ()).throw(
             psycopg.OperationalError("password=do-not-expose")
         ),
     )
@@ -210,7 +231,7 @@ def test_openai_error_is_logged_without_exposing_details(
     monkeypatch,
     caplog,
 ):
-    monkeypatch.setattr(main, "get_document", lambda document_id: completed_document())
+    monkeypatch.setattr(main, "get_document", lambda document_id, owner_id: completed_document())
     monkeypatch.setattr(
         main,
         "create_embedding",
@@ -241,10 +262,22 @@ def test_successful_ask_preserves_response_shape_and_uses_uuid(monkeypatch):
     monkeypatch.setattr(
         main,
         "get_document",
-        lambda document_id: observed.append(document_id) or completed_document(),
+        lambda document_id, owner_id: observed.append(
+            (document_id, owner_id)
+        ) or completed_document(),
     )
     monkeypatch.setattr(main, "create_embedding", lambda text: [0.1] * 1536)
-    monkeypatch.setattr(main, "search_similar_chunks", lambda **kwargs: [])
+    retrieval_calls = []
+
+    def fake_search_similar_chunks(**kwargs):
+        retrieval_calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr(
+        main,
+        "search_similar_chunks",
+        fake_search_similar_chunks,
+    )
     monkeypatch.setattr(main, "generate_answer", lambda **kwargs: "Answer")
 
     response = client.post(
@@ -253,7 +286,10 @@ def test_successful_ask_preserves_response_shape_and_uses_uuid(monkeypatch):
     )
 
     assert response.status_code == 200
-    assert observed == [UUID(DOCUMENT_ID)]
+    assert observed == [(UUID(DOCUMENT_ID), TEST_USER_ID)]
+    assert len(retrieval_calls) == 1
+    assert retrieval_calls[0]["document_id"] == DOCUMENT_ID
+    assert retrieval_calls[0]["owner_id"] == TEST_USER_ID
     assert response.json() == {
         "document_id": DOCUMENT_ID,
         "question": "What is this?",

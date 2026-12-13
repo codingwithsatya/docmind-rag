@@ -1,6 +1,7 @@
 import json
 
 from openai import OpenAI
+from app.ai_config import OPENAI_CHAT_MODEL
 
 
 client = OpenAI()
@@ -25,7 +26,7 @@ def rerank_chunks(
         )
 
     response = client.responses.create(
-        model="gpt-5-mini",
+        model=OPENAI_CHAT_MODEL,
         input=f"""
 You are a relevance reranker for a document retrieval system.
 
