@@ -23,6 +23,7 @@ from app.services.retrieval_service import rank_chunks
 from app.services.database_service import (
     test_database_connection,
     get_document,
+    list_documents,
     get_document_by_hash,
     create_document_with_chunks,
     search_similar_chunks,
@@ -263,6 +264,7 @@ def database_health():
         "result": result,
     }
 
+
 @app.get("/auth/me")
 def authenticated_user(
     user_id: UUID = Depends(require_authenticated_user),
@@ -272,9 +274,22 @@ def authenticated_user(
         "user_id": str(user_id),
     }
 
+
+@app.get("/documents")
+def get_user_documents(
+    user_id: UUID = Depends(require_authenticated_user),
+):
+    documents = list_documents(owner_id=user_id)
+
+    return {
+        "documents": documents,
+    }
+
+
 @app.post("/documents/upload")
 async def upload_document(
     file: UploadFile = File(...),
+    user_id: UUID = Depends(require_authenticated_user),
 ):
     _, pages = await read_pdf_pages(file)
     full_text = "\n".join(page["text"] for page in pages)
@@ -290,6 +305,7 @@ async def upload_document(
 @app.post("/documents/chunks")
 async def preview_chunks(
     file: UploadFile = File(...),
+    user_id: UUID = Depends(require_authenticated_user),
 ):
     _, pages = await read_pdf_pages(file)
 
@@ -365,7 +381,7 @@ async def ingest_document(
 
 
 @app.post("/embeddings/test")
-async def test_embedding(text: str):
+async def test_embedding(text: str, user_id: UUID = Depends(require_authenticated_user),):
     embedding = create_embedding(text)
 
     return {
@@ -379,6 +395,7 @@ async def test_embedding(text: str):
 async def test_semantic_search(
     file: UploadFile = File(...),
     question: str = "What experience does this person have with forecasting?",
+    user_id: UUID = Depends(require_authenticated_user),
 ):
     validate_question(question)
     _, pages = await read_pdf_pages(file)
@@ -413,7 +430,6 @@ async def test_semantic_search(
         "total_chunks": len(chunks),
         "top_results": ranked_chunks[:3],
     }
-
 
 
 @app.post("/search")

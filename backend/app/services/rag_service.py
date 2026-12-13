@@ -1,4 +1,5 @@
 from openai import OpenAI
+from app.ai_config import OPENAI_CHAT_MODEL
 
 
 def generate_answer(
@@ -23,7 +24,7 @@ Chunk {chunk["chunk_index"]}:
     effective_question = resolved_question or question
 
     response = client.responses.create(
-        model="gpt-5-mini",
+        model=OPENAI_CHAT_MODEL,
         input=f"""
 You are a document question-answering assistant.
 

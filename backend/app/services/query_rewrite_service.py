@@ -1,4 +1,5 @@
 from openai import OpenAI
+from app.ai_config import OPENAI_CHAT_MODEL
 
 
 def rewrite_query(
@@ -23,7 +24,7 @@ Assistant: {turn["answer"]}
     history = "\n".join(history_parts)
 
     response = client.responses.create(
-        model="gpt-5-mini",
+        model=OPENAI_CHAT_MODEL,
         input=f"""
 You rewrite follow-up questions into standalone
 search queries for a document retrieval system.

@@ -1,17 +1,69 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+
+import { supabase } from "@/lib/supabase";
+import LoginForm from "@/components/LoginForm";
 
 import AppShell from "@/components/AppShell";
 import ChatPanel from "@/components/ChatPanel";
 import DocumentSidebar from "@/components/DocumentSidebar";
 
-import { askDocument, ingestDocument } from "@/lib/api";
+import { askDocument, ingestDocument, listDocuments } from "@/lib/api";
 
-import type { ChatTurn, IngestResponse } from "@/lib/types";
+import type { ChatTurn, DocumentSummary } from "@/lib/types";
 
 export default function Home() {
-  const [document, setDocument] = useState<IngestResponse | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+
+  const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+
+      setSession(nextSession);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  if (authLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center">
+        <p role="status">Checking your session...</p>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <main className="flex min-h-dvh w-full bg-[#f7f7fc]">
+        <LoginForm />
+      </main>
+    );
+  }
+
+  return <AuthenticatedWorkspace key={session.user.id} />;
+}
+
+function AuthenticatedWorkspace() {
+  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+
+  const [document, setDocument] = useState<DocumentSummary | null>(null);
+
+  const [loadingDocuments, setLoadingDocuments] = useState(true);
+
+  const [documentsError, setDocumentsError] = useState<string | null>(null);
 
   const [question, setQuestion] = useState("");
 
@@ -31,17 +83,82 @@ export default function Home() {
 
   const [questionError, setQuestionError] = useState<string | null>(null);
 
+  /**
+   * Load saved documents after sign-in or refresh.
+   */
+  useEffect(() => {
+    let active = true;
+
+    async function loadSavedDocuments() {
+      try {
+        const result = await listDocuments();
+
+        if (!active) return;
+
+        setDocuments(result.documents);
+
+        setDocument((current) => {
+          if (
+            current &&
+            result.documents.some(
+              (item) => item.document_id === current.document_id,
+            )
+          ) {
+            return current;
+          }
+
+          return result.documents[0] ?? null;
+        });
+
+        setDocumentsError(null);
+      } catch (error) {
+        if (!active) return;
+
+        setDocumentsError(
+          error instanceof Error
+            ? error.message
+            : "Could not load your saved documents.",
+        );
+      } finally {
+        if (active) {
+          setLoadingDocuments(false);
+        }
+      }
+    }
+
+    void loadSavedDocuments();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  /**
+   * Upload and select a document.
+   */
   async function handleUpload(file: File) {
+    if (uploading || asking || loadingDocuments) {
+      setUploadError("Please finish the current operation before uploading.");
+      return;
+    }
+
     try {
       setUploading(true);
       setUploadError(null);
 
       const result = await ingestDocument(file);
 
+      setDocuments((current) => [
+        result,
+        ...current.filter((item) => item.document_id !== result.document_id),
+      ]);
+
       setDocument(result);
+
       setMessages([]);
       setQuestion("");
-      setUploadError(null);
+      setQuestionError(null);
+      setMobileDocumentsOpen(false);
     } catch (error) {
       setUploadError(
         error instanceof Error
@@ -53,8 +170,29 @@ export default function Home() {
     }
   }
 
+  /**
+   * Switch between saved documents.
+   */
+  function handleSelectDocument(selected: DocumentSummary) {
+    if (asking || uploading) return;
+
+    if (document?.document_id === selected.document_id) {
+      setMobileDocumentsOpen(false);
+      return;
+    }
+
+    setDocument(selected);
+    setMessages([]);
+    setQuestion("");
+    setQuestionError(null);
+    setMobileDocumentsOpen(false);
+  }
+
+  /**
+   * Ask about the currently selected document.
+   */
   async function handleAsk() {
-    if (!document || !question.trim()) {
+    if (!document || !question.trim() || asking || uploading) {
       return;
     }
 
@@ -81,9 +219,9 @@ export default function Home() {
       };
 
       setMessages((current) => [...current, newMessage]);
-      setQuestionError(null);
     } catch (error) {
       setQuestion(currentQuestion);
+
       setQuestionError(
         error instanceof Error
           ? error.message
@@ -95,42 +233,67 @@ export default function Home() {
     }
   }
 
+  async function handleSignOut() {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      setQuestionError("Could not sign out. Please try again.");
+    }
+  }
+
   return (
-    <AppShell
-      mobileOpen={mobileDocumentsOpen}
-      onMobileOpenChange={setMobileDocumentsOpen}
-      sidebar={
-        <DocumentSidebar
-          document={document}
-          uploading={uploading}
-          error={uploadError}
-          onUpload={handleUpload}
-          onUploadError={setUploadError}
+    <>
+      <div className="docmind-session-bar">
+        <span className="docmind-session-label">Signed in to DocMind</span>
+
+        <button
+          type="button"
+          className="docmind-signout-button"
+          onClick={handleSignOut}
+        >
+          Sign out
+        </button>
+      </div>
+
+      <AppShell
+        mobileOpen={mobileDocumentsOpen}
+        onMobileOpenChange={setMobileDocumentsOpen}
+        sidebar={
+          <DocumentSidebar
+            documents={documents}
+            document={document}
+            loadingDocuments={loadingDocuments}
+            documentsError={documentsError}
+            selectingDisabled={asking || uploading}
+            uploading={uploading}
+            error={uploadError}
+            onSelectDocument={handleSelectDocument}
+            onUpload={handleUpload}
+            onUploadError={setUploadError}
+          />
+        }
+      >
+        <ChatPanel
+          messages={messages}
+          question={question}
+          asking={asking}
+          disabled={!document || uploading}
+          documentName={document?.filename}
+          debugMode={debugMode}
+          error={questionError}
+          onDebugToggle={() => setDebugMode((current) => !current)}
+          onQuestionChange={setQuestion}
+          onAsk={handleAsk}
+          pendingQuestion={pendingQuestion}
+          onOpenDocuments={() => {
+            if (window.matchMedia("(max-width: 850px)").matches) {
+              setMobileDocumentsOpen(true);
+            } else {
+              window.document.getElementById("docmind-pdf-upload")?.click();
+            }
+          }}
         />
-      }
-    >
-      <ChatPanel
-        messages={messages}
-        question={question}
-        asking={asking}
-        disabled={!document}
-        documentName={document?.filename}
-        debugMode={debugMode}
-        error={questionError}
-        onDebugToggle={() => setDebugMode((current) => !current)}
-        onQuestionChange={setQuestion}
-        onAsk={handleAsk}
-        pendingQuestion={pendingQuestion}
-        onOpenDocuments={() => {
-          if (window.matchMedia("(max-width: 850px)").matches) {
-            setMobileDocumentsOpen(true);
-          } else {
-            window.document
-              .getElementById("docmind-pdf-upload")
-              ?.click();
-          }
-        }}
-      />
-    </AppShell>
+      </AppShell>
+    </>
   );
 }

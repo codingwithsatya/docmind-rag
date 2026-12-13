@@ -111,7 +111,7 @@ def create_document_with_chunks(
                     ingestion_status
                 )
                 VALUES (%s, %s, %s, 'processing')
-                ON CONFLICT (file_hash) DO NOTHING
+                ON CONFLICT (owner_id, file_hash) DO NOTHING
                 RETURNING id, filename;
                 """,
                 (
@@ -120,7 +120,6 @@ def create_document_with_chunks(
                     owner_id,
                 ),
             )
-
 
             inserted_document = cursor.fetchone()
 
@@ -206,7 +205,6 @@ def create_document_with_chunks(
         connection.close()
 
 
-
 def search_similar_chunks(
     query_embedding: list[float],
     document_id: str,
@@ -256,6 +254,30 @@ def search_similar_chunks(
     ]
 
 
+def list_documents(owner_id):
+    """List completed documents owned by the authenticated user."""
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, filename
+                FROM documents
+                WHERE owner_id = %s
+                  AND ingestion_status = 'completed'
+                ORDER BY completed_at DESC NULLS LAST, id DESC;
+                """,
+                (owner_id,),
+            )
+
+            rows = cursor.fetchall()
+
+    return [
+        {
+            "document_id": str(document_id),
+            "filename": filename,
+        }
+        for document_id, filename in rows
+    ]
 
 
 def get_document_by_hash(file_hash: str, owner_id):
@@ -308,7 +330,6 @@ def get_document(document_id, owner_id):
         "filename": row[1],
         "ingestion_status": row[2],
     }
-
 
 
 def search_chunks_by_keyword(
@@ -365,6 +386,7 @@ def search_chunks_by_keyword(
         }
         for row in rows
     ]
+
 
 def reindex_document_chunks(
     document_id: str,
